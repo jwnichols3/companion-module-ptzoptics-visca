@@ -1,5 +1,5 @@
 import type { CompanionOptionValues, CompanionVariableValue, InstanceStatus, LogLevel } from '@companion-module/base'
-import type { RawConfig } from '../config.js'
+import type { RawConfig, RawSecrets } from '../config.js'
 import { PtzOpticsInstance } from '../instance.js'
 import { UpgradeScripts } from '../upgrades.js'
 import { repr } from '../utils/repr.js'
@@ -117,13 +117,13 @@ export class ModuleUnderTest {
 	 * does when a connection is enabled.  Missing config options take their
 	 * defaults.
 	 */
-	static async start(config: RawConfig): Promise<ModuleUnderTest> {
+	static async start(config: RawConfig, secrets: RawSecrets = {}): Promise<ModuleUnderTest> {
 		const module = new ModuleUnderTest()
 		await module.#call('init', {
 			label: 'module-under-test',
 			isFirstInit: false,
 			config,
-			secrets: {},
+			secrets,
 			lastUpgradeIndex: UpgradeScripts.length - 1,
 			feedbacks: {},
 			actions: {},

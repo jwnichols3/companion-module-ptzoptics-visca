@@ -12,12 +12,15 @@ import {
 	type RawConfig,
 	cameraDefinition,
 	getConfigFields,
+	httpPassword,
 	isValidHost,
 	noCameraConfig,
 	type PtzOpticsConfig,
+	type RawSecrets,
 	validateConfig,
 } from './config.js'
 import { getFeedbacks, type StatusSource } from './feedbacks/feedbacks.js'
+import { HttpStatusPoller, HttpVariables } from './http/http-status.js'
 import { getPresets } from './presets/presets.js'
 import { pollVariableDefinitions, StatusPoller } from './status/poller.js'
 import { PresetTracker } from './status/preset-tracker.js'
@@ -90,7 +93,7 @@ async function resolvedWithin(promise: Promise<void>, ms: number): Promise<void>
 	})
 }
 
-export class PtzOpticsInstance extends InstanceBase<RawConfig> implements StatusSource {
+export class PtzOpticsInstance extends InstanceBase<RawConfig, RawSecrets> implements StatusSource {
 	/** Configuration dictating the behavior of this instance. */
 	#config: PtzOpticsConfig = noCameraConfig()
 
@@ -391,6 +394,12 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> implements Status
 		}
 	}
 
+	/** Reads status from the camera's web interface, if enabled in config. */
+	#httpPoller = new HttpStatusPoller({
+		setVariableValues: (values) => this.#publishStatus(values),
+		log: (level, message) => this.log(level, message),
+	})
+
 	/** The latest value of every status variable this module publishes. */
 	#status = new Map<string, CompanionVariableValue | undefined>()
 	#statusFresh = true
@@ -673,21 +682,22 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> implements Status
 	override async destroy(): Promise<void> {
 		this.log('info', `destroying module: ${this.id}`)
 		this.#poller.stop()
+		this.#httpPoller.stop()
 		this.#wakeWindowEnds()
 		this.#visca.close('Instance is being destroyed', InstanceStatus.Disconnected)
 	}
 
-	override async init(config: RawConfig): Promise<void> {
+	override async init(config: RawConfig, _isFirstInit: boolean, secrets: RawSecrets): Promise<void> {
 		this.#logConfig(config, 'init()')
 
 		this.setActionDefinitions(getActions(this))
 		this.setFeedbackDefinitions(getFeedbacks(this))
 		this.setPresetDefinitions(getPresets())
 
-		return this.configUpdated(config)
+		return this.configUpdated(config, secrets)
 	}
 
-	override async configUpdated(config: RawConfig): Promise<void> {
+	override async configUpdated(config: RawConfig, secrets: RawSecrets): Promise<void> {
 		this.#logConfig(config, 'configUpdated()')
 
 		const oldConfig = this.#config
@@ -704,6 +714,7 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> implements Status
 				name: 'Preset last recalled by this module, until the camera moves away (blank if none)',
 			},
 			...(config.pollEnabled ? pollVariableDefinitions(config.pollGroups) : []),
+			...(config.httpEnabled ? HttpVariables : []),
 		])
 		this.#publishSpeed()
 		this.#poller.configure({
@@ -713,6 +724,15 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> implements Status
 			camera: cameraDefinition(config.cameraModel),
 			zoomMax: config.zoomMax,
 		})
+		this.#httpPoller.configure({
+			enabled: config.httpEnabled && isValidHost(config.host),
+			host: config.host,
+			port: config.httpPort,
+			username: config.httpUser,
+			password: httpPassword(secrets),
+			interval: config.httpInterval,
+		})
+
 		if (canUpdateConfigWithoutRestarting(oldConfig, config)) {
 			return
 		}

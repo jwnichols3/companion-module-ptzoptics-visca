@@ -30,6 +30,14 @@ A camera may answer nothing for a while after **Power Camera: On**, and may refu
 
 `zoom_pct` needs the zoom position at full telephoto. Leave that setting at 0 to use the position for the camera model (16384 for Generic VISCA), or enter your camera's own.
 
+## Status from the camera web interface (optional)
+
+PTZOptics cameras also report status over their web interface, which needs the camera's web login. Turn on **Read status from the camera web interface** and enter a username and password. The password is kept in Companion's secret store. Use a low-privilege account such as `guest`. The module only sends read-only requests and never reads network settings (they contain stream keys).
+
+Variables: `http_status` (ok, login rejected, unreachable), `device_name`, `model`, `firmware`, `moving`, `pt_moving`, `zoom_moving`, `focus_moving`, `autotrack`, `camera_preset`, `video_format`, `ndi_mode`.
+
+`camera_preset` is whatever the camera reports; its meaning varies by firmware (-2 means none).
+
 ## Feedbacks
 
 Feedbacks read the status above, so turn on the matching polling first.

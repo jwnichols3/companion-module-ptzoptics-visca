@@ -1,20 +1,22 @@
 import { InstanceStatus } from '@companion-module/base'
 import net from 'node:net'
 import { describe, expect, test, vi } from 'vitest'
-import { PowerActionId } from '../actions/power.js'
 import { ModuleUnderTest } from './module-under-test.js'
-import { ACKCompletion, CameraPowerBytes } from '../visca/__tests__/camera-interactions/bytes.js'
+import { PollGroupId } from '../status/groups.js'
+
+const PowerInquiryBytes = [0x81, 0x09, 0x04, 0x00, 0xff]
+const PowerOnAnswerBytes = [0x90, 0x50, 0x02, 0xff]
 
 /**
- * Start a local TCP server acting as a camera that acknowledges and completes
- * whatever it's sent, and keeps what it received.
+ * Start a local TCP server acting as a powered-on camera that only answers
+ * the power inquiry.
  */
-async function startCamera(): Promise<{ server: net.Server; port: number; received: Buffer[] }> {
-	const received: Buffer[] = []
+async function startPoweredOnCamera(): Promise<{ server: net.Server; port: number }> {
 	const server = net.createServer({ noDelay: true }, (socket: net.Socket) => {
 		socket.on('data', (data: Buffer) => {
-			received.push(data)
-			socket.write(new Uint8Array(ACKCompletion(1)))
+			if (data.equals(Buffer.from(PowerInquiryBytes))) {
+				socket.write(new Uint8Array(PowerOnAnswerBytes))
+			}
 		})
 	})
 
@@ -27,26 +29,26 @@ async function startCamera(): Promise<{ server: net.Server; port: number; receiv
 				reject(new Error('unexpected server address'))
 				return
 			}
-			resolve({ server, port: addr.port, received })
+			resolve({ server, port: addr.port })
 		})
 	})
 }
 
 describe('whole module against a local camera', () => {
-	test('connection is ok and a command reaches the camera', async () => {
-		const { server, port, received } = await startCamera()
+	test('powered-on camera answering the power inquiry', async () => {
+		const { server, port } = await startPoweredOnCamera()
 
-		const module = await ModuleUnderTest.start({ host: '127.0.0.1', port: String(port) })
+		const module = await ModuleUnderTest.start({
+			host: '127.0.0.1',
+			port: String(port),
+			pollEnabled: true,
+			pollInterval: 100,
+			pollGroups: [PollGroupId.Power],
+		})
 		try {
 			await vi.waitFor(() => {
-				expect(module.status).toBe(InstanceStatus.Ok)
+				expect(module.variable('power')).toBe('on')
 			})
-
-			await module.executeAction(PowerActionId.CameraPowerState, { bool: 'on' })
-			await vi.waitFor(() => {
-				expect(received).toEqual([Buffer.from(CameraPowerBytes)])
-			})
-			expect(module.logs.filter(({ level }) => level === 'error')).toEqual([])
 			expect(module.status).toBe(InstanceStatus.Ok)
 		} finally {
 			await module.destroy()

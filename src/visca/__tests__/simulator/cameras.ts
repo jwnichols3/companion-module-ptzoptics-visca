@@ -4,7 +4,7 @@ import type { CameraReplies, StateReplies, WakeUpStep } from './simulated-camera
 import type { CameraPowerState } from '../../../camera/power.js'
 import type { Bytes } from '../../../utils/byte.js'
 
-const PowerInquiryBytes = [0x81, 0x09, 0x04, 0x00, 0xff]
+export const PowerInquiryBytes = [0x81, 0x09, 0x04, 0x00, 0xff]
 const PanTiltPositionInquiryBytes = [0x81, 0x09, 0x06, 0x12, 0xff]
 const ZoomPositionInquiryBytes = [0x81, 0x09, 0x04, 0x47, 0xff]
 const FocusPositionInquiryBytes = [0x81, 0x09, 0x04, 0x48, 0xff]
@@ -90,6 +90,11 @@ function stateReplies(exchanges: readonly CapturedExchange[]): StateReplies {
 		})),
 		otherwise: SyntaxErrorBytes,
 	}
+}
+
+/** How many inquiries the camera ignores in a power state, sending nothing in reply. */
+export function inquiriesIgnored({ replies }: StateReplies): number {
+	return replies.filter(({ reply }) => reply === null).length
 }
 
 /**
@@ -214,7 +219,7 @@ function capturedCameras(): Camera[] {
  * them.  Nothing is known of how they wake, so this camera is on as soon as
  * it's told to be.
  */
-const HandWrittenCamera: Camera<CameraPowerState> = {
+export const HandWrittenCamera: Camera<CameraPowerState> = {
 	id: 'refuses-inquiries-in-standby',
 	name: 'refuses inquiries in standby (hand-written, not captured)',
 	replies: {

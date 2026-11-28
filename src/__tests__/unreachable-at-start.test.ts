@@ -32,7 +32,12 @@ describeEachCamera(
 			const camera = await SimulatedCamera.start({ power: 'standby', replies })
 			camera.refuseConnections()
 
-			const module = await ModuleUnderTest.start({ host: '127.0.0.1', port: String(camera.port) })
+			const module = await ModuleUnderTest.start({
+				host: '127.0.0.1',
+				port: String(camera.port),
+				pollEnabled: true,
+				pollInterval: 100,
+			})
 			try {
 				await eventually(() => {
 					expect(module.logs).toContainEqual({
@@ -67,11 +72,18 @@ describeEachCamera(
 					expect(module.status).toBe(InstanceStatus.Ok)
 				})
 
+				await eventually(() => {
+					expect(module.variable('power')).toBe('standby')
+				})
+
 				await module.executeAction(PowerActionId.CameraPowerState, { bool: 'on' })
 				await eventually(() => {
-					expect(camera.power).toBe('on')
+					expect(camera.received).toContainEqual(CameraPowerBytes)
 				})
-				expect(camera.received).toEqual([CameraPowerBytes])
+				expect(camera.power).toBe('on')
+				await eventually(() => {
+					expect(module.variable('power')).toBe('on')
+				})
 				expect(module.status).toBe(InstanceStatus.Ok)
 			} finally {
 				await module.destroy()

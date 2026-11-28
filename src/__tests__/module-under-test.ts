@@ -64,10 +64,11 @@ function interceptProcessSend(): void {
 }
 
 /**
- * The whole module -- the real `PtzOpticsInstance` joined to the real
- * `VISCAPort` -- driven the way Companion drives it, with this class standing
- * in for Companion: settings and actions go in, and the connection status,
- * variable values, and log lines the module reports can be read back.
+ * The whole module -- the real `PtzOpticsInstance`, so the real status poller
+ * joined to the real `VISCAPort` -- driven the way Companion drives it, with
+ * this class standing in for Companion: settings and actions go in, and the
+ * connection status, variable values, and log lines the module reports can be
+ * read back.
  *
  * Only one module can be under test at a time.
  */

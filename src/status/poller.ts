@@ -23,6 +23,8 @@ export interface PollTarget {
 		probe: Inquiry<AnswerParameters> | null,
 	): Promise<Answer<AnswerParameters> | Error | 'ignored' | 'unanswered' | null>
 	setVariableValues(values: CompanionVariableValues): void
+	/** Called after each pass with whether the camera answered anything. */
+	passCompleted(answered: boolean): void
 	log(level: LogLevel, message: string): void
 }
 
@@ -314,6 +316,9 @@ export class StatusPoller {
 		if (anyChanged) {
 			this.#target.setVariableValues(changed)
 		}
+		this.#target.passCompleted(
+			succeeded > 0 || ignored.length > 0 || this.#inquiries.every(({ id }) => this.#unsupported.has(id)),
+		)
 	}
 
 	#schedule(delay: number): void {

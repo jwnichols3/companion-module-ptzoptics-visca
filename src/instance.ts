@@ -17,9 +17,16 @@ import {
 	type PtzOpticsConfig,
 	validateConfig,
 } from './config.js'
+import { getFeedbacks, type StatusSource } from './feedbacks/feedbacks.js'
 import { getPresets } from './presets/presets.js'
 import { pollVariableDefinitions, StatusPoller } from './status/poller.js'
+import { PresetTracker } from './status/preset-tracker.js'
+import { ZoomTarget } from './status/zoom-target.js'
 import { CameraPower, CameraPowerState } from './camera/power.js'
+import { ZoomDirect } from './camera/zoom.js'
+import { imageSetting } from './camera/image.js'
+import { WhiteBalance } from './camera/white-balance.js'
+import { ValueTargets } from './status/value-target.js'
 import { repr } from './utils/repr.js'
 import type { Command, CommandParameters, CommandParamValues, NoCommandParameters } from './visca/command.js'
 import type { Answer, AnswerParameters, Inquiry } from './visca/inquiry.js'
@@ -83,7 +90,7 @@ async function resolvedWithin(promise: Promise<void>, ms: number): Promise<void>
 	})
 }
 
-export class PtzOpticsInstance extends InstanceBase<RawConfig> {
+export class PtzOpticsInstance extends InstanceBase<RawConfig> implements StatusSource {
 	/** Configuration dictating the behavior of this instance. */
 	#config: PtzOpticsConfig = noCameraConfig()
 
@@ -245,6 +252,14 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 		canPoll: () => !this.#visca.closed,
 		inquire: async (inquiry, probe) => this.#pollInquiry(inquiry, probe),
 		setVariableValues: (values) => this.#publishStatus(values),
+		passCompleted: (answered) => {
+			// Feed the preset tracker every pass, not only when values change:
+			// it needs repeated identical readings to know the camera arrived.
+			if (answered) this.#trackPosition()
+			if (answered === this.#statusFresh) return
+			this.#statusFresh = answered
+			this.checkFeedbacks()
+		},
 		log: (level, message) => this.log(level, message),
 	})
 
@@ -378,11 +393,103 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 
 	/** The latest value of every status variable this module publishes. */
 	#status = new Map<string, CompanionVariableValue | undefined>()
-	/** Publish status values as variables. */
+	#statusFresh = true
+	#presetTracker = new PresetTracker()
+
+	statusValue(id: string): CompanionVariableValue | undefined {
+		return this.#status.get(id)
+	}
+
+	get statusFresh(): boolean {
+		return this.#statusFresh
+	}
+
+	/** Publish status values as variables, track the active preset, and update feedbacks. */
 	#publishStatus(values: CompanionVariableValues): void {
 		for (const [k, v] of Object.entries(values)) this.#status.set(k, v)
 
 		this.setVariableValues(values)
+		this.checkFeedbacks()
+	}
+
+	/** Give the preset tracker the current position; clear the active preset if the camera moved away. */
+	#trackPosition(): void {
+		const pan = this.#status.get('pan')
+		const tilt = this.#status.get('tilt')
+		const zoom = this.#status.get('zoom') ?? 0
+		if (typeof pan !== 'number' || typeof tilt !== 'number' || typeof zoom !== 'number') return
+		if (this.#presetTracker.position({ pan, tilt, zoom }, Date.now())) {
+			this.#publishStatus({ last_preset: '' })
+		}
+	}
+
+	#zoomTarget = new ZoomTarget()
+
+	/** Zoom by a signed percentage of the zoom range from the current position. */
+	zoomStep(percent: number): void {
+		const zoom = this.#status.get('zoom')
+		const position = this.#zoomTarget.step(
+			percent,
+			typeof zoom === 'number' ? zoom : undefined,
+			this.#config.zoomMax,
+			Date.now(),
+		)
+		if (position === null) {
+			this.log('warn', 'Zoom step needs status polling with "Zoom and focus" on')
+			return
+		}
+		this.sendCommand(ZoomDirect, { position })
+	}
+
+	/** Zoom to an absolute percentage of the zoom range. */
+	zoomToPercent(percent: number): void {
+		this.sendCommand(ZoomDirect, { position: this.#zoomTarget.toPercent(percent, this.#config.zoomMax, Date.now()) })
+	}
+
+	#imageTargets = new ValueTargets()
+
+	/**
+	 * Change a color or picture setting: step it from its current value, set
+	 * it, or reset it.  Publishes the new value right away so knob displays
+	 * keep up; the next poll confirms it.
+	 */
+	imageAdjust(
+		id: string,
+		change: { delta: number } | { value: number } | { reset: true },
+		setWhiteBalance: boolean,
+	): void {
+		const setting = imageSetting(id)
+		if (setting === undefined) {
+			this.log('warn', `Unknown image setting: ${id}`)
+			return
+		}
+		const { min, max, variable } = setting
+		const now = Date.now()
+		let value: number | null
+		if ('delta' in change) {
+			const polled = this.#status.get(variable)
+			value = this.#imageTargets.step(id, change.delta, typeof polled === 'number' ? polled : undefined, min, max, now)
+			if (value === null) {
+				this.log('warn', `${setting.label} step needs status polling with its group on`)
+				return
+			}
+		} else {
+			value = this.#imageTargets.set(id, 'value' in change ? change.value : setting.center, min, max, now)
+		}
+
+		const needs = setting.needsWhiteBalance
+		if (setWhiteBalance && needs !== undefined && this.#status.get('wb_mode') !== needs) {
+			this.sendCommand(WhiteBalance, { mode: needs === 'color-temp' ? 'colortemp' : 'manual' })
+			this.#publishStatus({ wb_mode: needs })
+		}
+		this.sendCommand(setting.command, { value })
+		this.#publishStatus({ [variable]: value, [`${variable}_label`]: setting.display(value) })
+	}
+
+	/** Note that a preset was recalled, for the "last recalled preset" feedback. */
+	notePresetRecalled(preset: number): void {
+		this.#presetTracker.recalled(preset, Date.now())
+		this.#publishStatus({ last_preset: preset })
 	}
 
 	/**
@@ -542,14 +649,21 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 			this.log('debug', `speed ${speed} unexpectedly not in range [0x01, 0x18]`)
 			this.#speed = 0x0c
 		}
+		this.#publishSpeed()
 	}
 
 	increasePanTiltSpeed(): void {
 		if (this.#speed < 0x18) this.#speed++
+		this.#publishSpeed()
 	}
 
 	decreasePanTiltSpeed(): void {
 		if (this.#speed > 0x01) this.#speed--
+		this.#publishSpeed()
+	}
+
+	#publishSpeed(): void {
+		this.#publishStatus({ pt_speed: this.#speed })
 	}
 
 	override getConfigFields(): SomeCompanionConfigField[] {
@@ -567,6 +681,7 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 		this.#logConfig(config, 'init()')
 
 		this.setActionDefinitions(getActions(this))
+		this.setFeedbackDefinitions(getFeedbacks(this))
 		this.setPresetDefinitions(getPresets())
 
 		return this.configUpdated(config)
@@ -581,7 +696,16 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 		this.#config = config
 
 		this.#status.clear()
-		this.setVariableDefinitions(config.pollEnabled ? pollVariableDefinitions(config.pollGroups) : [])
+		this.#statusFresh = true
+		this.setVariableDefinitions([
+			{ variableId: 'pt_speed', name: 'Pan/tilt speed used by movement actions (1-24)' },
+			{
+				variableId: 'last_preset',
+				name: 'Preset last recalled by this module, until the camera moves away (blank if none)',
+			},
+			...(config.pollEnabled ? pollVariableDefinitions(config.pollGroups) : []),
+		])
+		this.#publishSpeed()
 		this.#poller.configure({
 			enabled: config.pollEnabled,
 			interval: config.pollInterval,

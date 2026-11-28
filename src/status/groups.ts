@@ -1,4 +1,5 @@
 import type { CompanionVariableDefinition, CompanionVariableValues, DropdownChoice } from '@companion-module/base'
+import { ImageSettings } from '../camera/image.js'
 import { type Answer, type AnswerParameters, type Inquiry, UserDefinedInquiry } from '../visca/inquiry.js'
 
 /**
@@ -38,6 +39,7 @@ export const PollGroupId = {
 	Exposure: 'exposure',
 	WhiteBalance: 'white-balance',
 	Image: 'image',
+	Picture: 'picture',
 } as const
 
 export type PollGroupId = (typeof PollGroupId)[keyof typeof PollGroupId]
@@ -234,6 +236,28 @@ export const PollGroups: PollGroup[] = [
 		],
 	},
 ]
+
+const PictureSettings = ImageSettings.filter((s) => s.variable !== 'wb_red' && s.variable !== 'wb_blue')
+
+PollGroups.push({
+	id: PollGroupId.Picture,
+	label: 'Color and picture (color temp, tuning, saturation, hue, contrast, brightness, sharpness, exp comp)',
+	inquiries: PictureSettings.map((s) => {
+		const bytes = [0x81, 0x09, ...s.inquiry, 0xff]
+		return {
+			id: s.variable,
+			inquiry: s.byteAnswer === true ? oneByte(bytes) : twoLowNibbles(bytes),
+			toValues: ({ p }: Answer<AnswerParameters>) => ({
+				[s.variable]: p,
+				[`${s.variable}_label`]: s.display(Number(p)),
+			}),
+		}
+	}),
+	variables: PictureSettings.flatMap((s) => [
+		{ variableId: s.variable, name: `${s.label} (raw ${s.min}-${s.max})` },
+		{ variableId: `${s.variable}_label`, name: `${s.label} (display)` },
+	]),
+})
 
 export const DefaultPollGroups: PollGroupId[] = [PollGroupId.Power, PollGroupId.Position, PollGroupId.Lens]
 

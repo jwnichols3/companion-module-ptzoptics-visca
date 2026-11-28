@@ -17,6 +17,15 @@ const Answered = [
 	'wb-blue',
 	'flip',
 	'mirror',
+	'color_temp',
+	'r_tuning',
+	'b_tuning',
+	'saturation',
+	'hue',
+	'contrast',
+	'luminance',
+	'sharpness',
+	'exp_comp',
 ]
 
 /**

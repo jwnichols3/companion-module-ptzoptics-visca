@@ -1,6 +1,7 @@
 import { InstanceStatus } from '@companion-module/base'
 import net from 'node:net'
 import { describe, expect, test, vi } from 'vitest'
+import { PanTiltActionId } from '../actions/pan-tilt.js'
 import { ModuleUnderTest } from './module-under-test.js'
 import { PollGroupId } from '../status/groups.js'
 
@@ -50,6 +51,10 @@ describe('whole module against a local camera', () => {
 				expect(module.variable('power')).toBe('on')
 			})
 			expect(module.status).toBe(InstanceStatus.Ok)
+
+			expect(module.variable('pt_speed')).toBe(12)
+			await module.executeAction(PanTiltActionId.SpeedUpMovement)
+			expect(module.variable('pt_speed')).toBe(13)
 		} finally {
 			await module.destroy()
 			server.close()

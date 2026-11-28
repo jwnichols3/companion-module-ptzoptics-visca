@@ -6,6 +6,7 @@
 	"scripts": {
 		"postinstall": "husky",
 		"test": "vitest --run",
+		"test:stress": "vitest --run --config vitest.stress.config.ts",
 		"sim-camera": "node tools/sim-camera.mjs",
 		"check-types": "tsc -p tsconfig.json --noEmit",
 		"package": "yarn build && companion-module-build",

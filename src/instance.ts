@@ -53,7 +53,7 @@ const InquiryProbeAfterMs = 500
  * shorter.  Short enough that a button press never feels delayed even if the
  * camera has stopped answering.
  */
-const OverlapWaitLimitMs = 100
+export const OverlapWaitLimitMs = 100
 
 /**
  * How long the camera may take, after it acknowledges being told to power on,

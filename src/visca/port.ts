@@ -354,6 +354,19 @@ export class VISCAPort {
 	readonly #waitingForCompletion: Map<number, PendingCommand[]> = new Map()
 
 	/**
+	 * The number of commands passed to `sendCommand` whose bytes are still
+	 * being sent: a command is counted from the moment it's passed in until
+	 * it has either joined `#waitingForInitialResponse` or failed to be sent.
+	 */
+	#commandsBeingSent = 0
+
+	/**
+	 * Resolve functions for the promises returned by `commandsAcknowledged()`
+	 * while a command awaited its initial response.
+	 */
+	readonly #whenCommandsAcknowledged: (() => void)[] = []
+
+	/**
 	 * Create an error to throw during message/response processing.  The error
 	 * will have `msg` as its message and will include a representation of
 	 * `bytes`.
@@ -437,6 +450,11 @@ export class VISCAPort {
 			}
 			for (const pendingMessage of waitingForInitialResponse) {
 				pendingMessage.fatalError(reason)
+			}
+
+			// No command can be acknowledged on a connection that's gone.
+			for (const resolve of this.#whenCommandsAcknowledged.splice(0)) {
+				resolve()
 			}
 		}
 	}
@@ -607,6 +625,51 @@ export class VISCAPort {
 			default: {
 				type assert_StatusIsNever = Expect<IsNever<typeof status>>
 			}
+		}
+	}
+
+	/**
+	 * Wait until no command sent through this port awaits its initial response
+	 * (an ACK or an error).  A command that has been acknowledged but hasn't
+	 * yet completed isn't waited for.
+	 *
+	 * A Command Not Executable error doesn't identify the message it responds
+	 * to, and it's attributed to a command awaiting its initial response in
+	 * preference to an inquiry.  A caller sending an inquiry that the camera
+	 * might answer with that error can wait on this first, so that the error
+	 * can only be attributed to the inquiry.
+	 */
+	async commandsAcknowledged(): Promise<void> {
+		if (!this.#commandAwaitsInitialResponse()) {
+			return
+		}
+
+		return new Promise((resolve: () => void) => {
+			this.#whenCommandsAcknowledged.push(resolve)
+		})
+	}
+
+	/**
+	 * Whether a command passed to `sendCommand` hasn't yet received an initial
+	 * response (an ACK or an error) or otherwise failed.
+	 */
+	#commandAwaitsInitialResponse(): boolean {
+		return this.#commandsBeingSent > 0 || this.#findFirstCommandWaitingForInitialResponse() !== undefined
+	}
+
+	/**
+	 * Resolve the promises returned by `commandsAcknowledged()` if no command
+	 * awaits its initial response any longer.  Call this whenever a message
+	 * has left `#waitingForInitialResponse` or a command has failed to be
+	 * sent.
+	 */
+	#resolveIfCommandsAcknowledged(): void {
+		if (this.#commandAwaitsInitialResponse()) {
+			return
+		}
+
+		for (const resolve of this.#whenCommandsAcknowledged.splice(0)) {
+			resolve()
 		}
 	}
 
@@ -788,6 +851,7 @@ export class VISCAPort {
 				}
 
 				this.#waitingForInitialResponse.splice(i, 1)
+				this.#resolveIfCommandsAcknowledged()
 				let socketQueue = this.#waitingForCompletion.get(socket)
 				if (socketQueue === undefined) {
 					socketQueue = []
@@ -953,6 +1017,7 @@ export class VISCAPort {
 					}
 
 					this.#waitingForInitialResponse.splice(i, 1)
+					this.#resolveIfCommandsAcknowledged()
 					continue
 				}
 
@@ -989,6 +1054,7 @@ export class VISCAPort {
 					// up in logs) and hope for the best as far as the user's
 					// intended semantics go.
 					this.#waitingForInitialResponse.shift()
+					this.#resolveIfCommandsAcknowledged()
 					message.nonfatalError(`Command buffer full: ${prettyBytes(messageBytes)} was not executed`)
 					continue
 				}
@@ -1016,6 +1082,7 @@ export class VISCAPort {
 					const reason = `Camera reported a syntax error in the message ${prettyBytes(messageBytes)}.  ${blame}`
 					message.nonfatalError(reason)
 					this.#waitingForInitialResponse.shift()
+					this.#resolveIfCommandsAcknowledged()
 					continue
 				}
 
@@ -1125,7 +1192,10 @@ export class VISCAPort {
 	): Promise<void | Error> {
 		const messageBytes = command.toBytes(...paramValues)
 		const isUserDefined = command.isUserDefined()
-		return this.#sendMessage('command', isUserDefined, messageBytes).then(async (result: void | Error) => {
+
+		this.#commandsBeingSent++
+		try {
+			const result = await this.#sendMessage('command', isUserDefined, messageBytes)
 			if (result !== undefined) {
 				return result
 			}
@@ -1133,7 +1203,13 @@ export class VISCAPort {
 			return new Promise((resolve: CommandResolve, reject: MessageRejectFatally) => {
 				this.#waitingForInitialResponse.push(new PendingCommand(messageBytes, isUserDefined, resolve, reject))
 			})
-		})
+		} finally {
+			// By now the command either awaits its initial response in
+			// `#waitingForInitialResponse` or wasn't sent, whether its
+			// sending resolved an error or threw.
+			this.#commandsBeingSent--
+			this.#resolveIfCommandsAcknowledged()
+		}
 	}
 
 	/**

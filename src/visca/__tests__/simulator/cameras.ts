@@ -5,6 +5,7 @@ import type { CameraPowerState } from '../../../camera/power.js'
 import type { Bytes } from '../../../utils/byte.js'
 
 export const PowerInquiryBytes = [0x81, 0x09, 0x04, 0x00, 0xff]
+const PowerOnAnswerBytes = [0x90, 0x50, 0x02, 0xff]
 const PanTiltPositionInquiryBytes = [0x81, 0x09, 0x06, 0x12, 0xff]
 const ZoomPositionInquiryBytes = [0x81, 0x09, 0x04, 0x47, 0xff]
 const FocusPositionInquiryBytes = [0x81, 0x09, 0x04, 0x48, 0xff]
@@ -97,6 +98,26 @@ export function inquiriesIgnored({ replies }: StateReplies): number {
 	return replies.filter(({ reply }) => reply === null).length
 }
 
+/** The inquiries the camera answered in a pass, leaving out any it ignored or refused, as text. */
+function answered({ replies }: StateReplies): string[] {
+	return replies.flatMap(({ inquiry, reply }) =>
+		reply !== null && (reply[1] & 0xf0) === 0x50 ? [String(inquiry)] : [],
+	)
+}
+
+/**
+ * Whether a pass shows the camera awake: it says it's on, and answers just
+ * the inquiries that the capture of it on shows answered.  A camera that
+ * ignores some inquiries when on is awake while it ignores them still.
+ */
+function awake(pass: StateReplies, on: StateReplies): boolean {
+	const saysOn = pass.replies.some(
+		({ inquiry, reply }) =>
+			String(inquiry) === String(PowerInquiryBytes) && String(reply) === String(PowerOnAnswerBytes),
+	)
+	return saysOn && String(answered(pass).sort()) === String(answered(on).sort())
+}
+
 /**
  * Work out what a camera did as it woke from what the capture script saw.
  *
@@ -112,8 +133,12 @@ export function inquiriesIgnored({ replies }: StateReplies): number {
  *  - The camera answered again from when the connection was made on which an
  *    answer first came.
  *  - Answers that nothing asked for came with the first answer.
+ *  - The camera was awake from the first pass that shows it so, going by the
+ *    capture of it on if there is one.  The script may have gone on asking,
+ *    and says whether it saw the answers settle, but that's the script's
+ *    judgment: what it recorded of a camera already awake is left out.
  */
-function wakeUpSteps({ timeline }: WakingCapture): WakeUpStep[] {
+function wakeUpSteps({ timeline }: WakingCapture, on: StateReplies | undefined): WakeUpStep[] {
 	const steps: WakeUpStep[] = []
 
 	let silent = false
@@ -135,12 +160,11 @@ function wakeUpSteps({ timeline }: WakingCapture): WakeUpStep[] {
 				}
 				gaveUpAt = atMs + WakingReplyTimeoutMs
 			} else {
-				steps.push({
-					atMs: silent ? (connectedAt ?? atMs) : atMs,
-					does: 'answers',
-					replies: stateReplies(entry.exchanges),
-					unsolicited,
-				})
+				const replies = stateReplies(entry.exchanges)
+				steps.push({ atMs: silent ? (connectedAt ?? atMs) : atMs, does: 'answers', replies, unsolicited })
+				if (on !== undefined && awake(replies, on)) {
+					break
+				}
 				silent = false
 				unsolicited = []
 				gaveUpAt = null
@@ -202,7 +226,7 @@ function capturedCameras(): Camera[] {
 				replies: {
 					...(on === undefined ? {} : { on }),
 					...(standby === undefined ? {} : { standby }),
-					...(existsSync(waking) ? { wakeUp: wakeUpSteps(readCapture<WakingCapture>(waking)) } : {}),
+					...(existsSync(waking) ? { wakeUp: wakeUpSteps(readCapture<WakingCapture>(waking), on) } : {}),
 				},
 			}
 		})

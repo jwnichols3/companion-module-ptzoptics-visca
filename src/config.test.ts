@@ -102,6 +102,15 @@ describe('camera model config option', () => {
 		expect(config.cameraModel).toBe('ptzoptics-20x-f64hi')
 	})
 
+	test('the AVKANS 20X NDI can be chosen, and stays chosen', () => {
+		const field = getConfigFields().find(({ id }) => id === CameraModelOptionId)
+		expect(field).toHaveProperty('choices', expect.arrayContaining([{ id: 'avkans-20x-ndi', label: 'AVKANS 20X NDI' }]))
+
+		const config: RawConfig = { host: '127.0.0.1', port: '5678', cameraModel: 'avkans-20x-ndi' }
+		validateConfig(config)
+		expect(config.cameraModel).toBe('avkans-20x-ndi')
+	})
+
 	test('a missing or unknown camera model is Generic VISCA', () => {
 		const configMissingCameraModel: RawConfig = { host: '127.0.0.1', port: '5678' }
 		validateConfig(configMissingCameraModel)

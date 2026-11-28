@@ -33,8 +33,12 @@ const Presets = 80
  */
 const GivenUpWithin = 15_000
 
-/** Longer than sixty poll passes take at the default interval. */
-const SixtyPasses = 90_000
+/**
+ * Longer than sixty poll passes take at the default interval, of a camera as
+ * slow to answer as the slowest captured: one pass of it takes a second and
+ * a half.
+ */
+const SixtyPasses = 120_000
 
 function timesReceived(camera: SimulatedCamera, messages: readonly Bytes[]): number {
 	return camera.received.filter((received) => messages.some((message) => String(received) === String(message))).length

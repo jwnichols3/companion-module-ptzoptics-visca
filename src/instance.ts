@@ -10,6 +10,7 @@ import { getActions } from './actions/actions.js'
 import {
 	canUpdateConfigWithoutRestarting,
 	type RawConfig,
+	cameraDefinition,
 	getConfigFields,
 	isValidHost,
 	noCameraConfig,
@@ -54,14 +55,6 @@ const InquiryProbeAfterMs = 500
  * camera has stopped answering.
  */
 export const OverlapWaitLimitMs = 100
-
-/**
- * How long the camera may take, after it acknowledges being told to power on,
- * to answer anything again.  A camera may answer nothing as it wakes, and may
- * refuse connections.  The slowest wake-up captured so far took about half a
- * minute, so allow twice that.
- */
-export const WakeWindowMs = 60_000
 
 /**
  * Resolve what the promise resolves, or `'unanswered'` if it hasn't resolved
@@ -121,7 +114,8 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 	 * The wake window, while it lasts: the time after the camera acknowledged
 	 * being told to power on in which it's expected to answer nothing, and
 	 * perhaps to refuse connections.  It lasts until the camera answers a
-	 * polled inquiry, or for `WakeWindowMs`.  Null at any other time.
+	 * polled inquiry, or for as long as its camera definition says a wake-up
+	 * may take.  Null at any other time.
 	 *
 	 * In the wake window a camera that can't be reached, or doesn't answer, is
 	 * taken to be waking, not lost: the connection is reported as being made,
@@ -143,7 +137,7 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 	 */
 	#wakeWindowStarts(): void {
 		this.#wakeWindowEnds()
-		const lasts = WakeWindowMs
+		const lasts = cameraDefinition(this.#config.cameraModel).wakeWindowMs
 		this.#wakeWindow = {
 			silent: false,
 			said: false,
@@ -592,6 +586,7 @@ export class PtzOpticsInstance extends InstanceBase<RawConfig> {
 			enabled: config.pollEnabled,
 			interval: config.pollInterval,
 			groups: config.pollGroups,
+			camera: cameraDefinition(config.cameraModel),
 			zoomMax: config.zoomMax,
 		})
 		if (canUpdateConfigWithoutRestarting(oldConfig, config)) {

@@ -1,5 +1,6 @@
 import type { CompanionVariableValues } from '@companion-module/base'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { type CameraDefinition, GenericVisca } from '../cameras/index.js'
 import { PollGroupId, PollGroups } from './groups.js'
 import { pollVariableDefinitions, type PollTarget, StatusPoller, WakingWindowMs } from './poller.js'
 import type { Answer, AnswerParameters, Inquiry } from '../visca/inquiry.js'
@@ -67,10 +68,10 @@ class FakeTarget implements PollTarget {
 
 const allGroups = PollGroups.map((g) => g.id)
 
-function poller(target: FakeTarget, groups = allGroups): StatusPoller {
+function poller(target: FakeTarget, groups = allGroups, camera: CameraDefinition = GenericVisca): StatusPoller {
 	const p = new StatusPoller(target)
 	// Configure disabled so no timer runs; pollOnce is driven by the test.
-	p.configure({ enabled: false, interval: 1000, groups, zoomMax: 0x4000 })
+	p.configure({ enabled: false, interval: 1000, groups, camera, zoomMax: 0x4000 })
 	return p
 }
 
@@ -252,6 +253,21 @@ describe('status poller', () => {
 		target.sent = []
 		await p.pollOnce()
 		expect(target.sent).toEqual([Zoom, Focus, FocusMode])
+	})
+
+	test('drops an inquiry the camera leaves unanswered in standby, if the definition says it answers it then', async () => {
+		const camera = { ...GenericVisca, standby: ['power', 'zoom'] }
+		const target = new FakeTarget({ [Power]: { p: 0x3 }, [Zoom]: 'unanswered' })
+		const p = poller(target, [PollGroupId.Power, PollGroupId.Lens], camera)
+		await p.pollOnce()
+		await p.pollOnce()
+		expect(target.logs).toEqual([])
+		await p.pollOnce()
+		expect(target.logs).toEqual(['Camera didn\'t answer the "zoom" status inquiry; no longer polling it'])
+
+		target.sent = []
+		await p.pollOnce()
+		expect(target.sent).toEqual([Power])
 	})
 
 	test('keeps every inquiry when the camera answers nothing, and asks them all again when it answers', async () => {

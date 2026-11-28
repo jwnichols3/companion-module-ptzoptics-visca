@@ -1,8 +1,8 @@
 import { InstanceStatus, type LogLevel } from '@companion-module/base'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { PowerActionId } from '../actions/power.js'
+import { GenericVisca } from '../cameras/index.js'
 import { eventually, timePasses } from './faked-time.js'
-import { WakeWindowMs } from '../instance.js'
 import { ModuleUnderTest } from './module-under-test.js'
 import { CameraPowerBytes } from '../visca/__tests__/camera-interactions/bytes.js'
 import { HandWrittenCamera } from '../visca/__tests__/simulator/cameras.js'
@@ -52,8 +52,8 @@ describe('camera told to power on', () => {
 		vi.useRealTimers()
 	})
 
-	/** How long a camera is given to wake. */
-	const wakeWindowMs = WakeWindowMs
+	/** How long a camera of no known model is given to wake. */
+	const { wakeWindowMs } = GenericVisca
 
 	test.each(NeverComesBack)(
 		'never answers again ($name): connecting for the wake window, then failed',

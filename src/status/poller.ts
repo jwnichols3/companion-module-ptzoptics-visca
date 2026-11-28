@@ -1,4 +1,5 @@
 import type { CompanionVariableDefinition, CompanionVariableValues, LogLevel } from '@companion-module/base'
+import { type CameraDefinition, GenericVisca } from '../cameras/index.js'
 import type { Answer, AnswerParameters, Inquiry } from '../visca/inquiry.js'
 import { type PolledInquiry, type PollGroupId, PollGroups } from './groups.js'
 
@@ -30,6 +31,8 @@ type PollSettings = {
 	/** Milliseconds between the end of one poll pass and the start of the next. */
 	readonly interval: number
 	readonly groups: readonly PollGroupId[]
+	/** What the camera supports: the groups choose within it. */
+	readonly camera: CameraDefinition
 	readonly zoomMax: number
 }
 
@@ -51,13 +54,6 @@ const RefusalsBeforeUnsupported = 3
  */
 export const WakingWindowMs = 10_000
 
-/**
- * The polled inquiries, by id, that are still sent once the camera reports
- * standby.  Some cameras answer every inquiry in standby and others refuse
- * all but power, so only power is asked of a camera in standby.
- */
-const StandbyInquiries: readonly string[] = ['power']
-
 /** Variables for the selected poll groups. */
 export function pollVariableDefinitions(groups: readonly PollGroupId[]): CompanionVariableDefinition[] {
 	return PollGroups.filter((g) => groups.includes(g.id)).flatMap((g) => g.variables)
@@ -66,6 +62,9 @@ export function pollVariableDefinitions(groups: readonly PollGroupId[]): Compani
 /**
  * Periodically sends status inquiries to the camera and publishes the answers
  * as variable values, publishing only values that changed.
+ *
+ * Only inquiries the camera definition has are sent, and of those only the
+ * ones in the selected groups.
  *
  * An inquiry that fails in `RefusalsBeforeUnsupported` passes in a row, while
  * other inquiries in those passes succeed, is assumed unsupported by this
@@ -83,9 +82,9 @@ export function pollVariableDefinitions(groups: readonly PollGroupId[]): Compani
  * counts against the inquiry whatever else the pass holds, and the pass
  * carries on.
  *
- * Once the camera reports standby in a pass, only `StandbyInquiries` are sent
- * in the rest of that pass, and no refusal in that pass counts against
- * anything.  Nor does a refusal
+ * Once the camera reports standby in a pass, only the inquiries the
+ * definition says it answers in standby are sent in the rest of that pass,
+ * and no refusal in that pass counts against anything.  Nor does a refusal
  * while the camera is waking: until it has been seen on for `WakingWindowMs`
  * since it connected, or since it left standby.
  *
@@ -98,7 +97,13 @@ export function pollVariableDefinitions(groups: readonly PollGroupId[]): Compani
  */
 export class StatusPoller {
 	readonly #target: PollTarget
-	#settings: PollSettings = { enabled: false, interval: 1000, groups: [], zoomMax: 0x4000 }
+	#settings: PollSettings = {
+		enabled: false,
+		interval: 1000,
+		groups: [],
+		camera: GenericVisca,
+		zoomMax: GenericVisca.ranges.zoomMax,
+	}
 	#inquiries: PolledInquiry[] = []
 	#unsupported = new Set<string>()
 	/** How many passes in a row each inquiry has failed in, if any. */
@@ -127,7 +132,9 @@ export class StatusPoller {
 	configure(settings: PollSettings): void {
 		this.stop()
 		this.#settings = settings
-		this.#inquiries = PollGroups.filter((g) => settings.groups.includes(g.id)).flatMap((g) => g.inquiries)
+		this.#inquiries = PollGroups.filter((g) => settings.groups.includes(g.id))
+			.flatMap((g) => g.inquiries)
+			.filter(({ id }) => settings.camera.supported.includes(id))
 		this.#unsupported.clear()
 		this.#refusals.clear()
 		this.#unanswered.clear()
@@ -203,7 +210,7 @@ export class StatusPoller {
 	 *
 	 * @param standby
 	 *    Whether the camera may be in standby, when it can only be expected
-	 *    to answer `StandbyInquiries`.
+	 *    to answer what its definition says it answers then.
 	 * @returns
 	 *    The probe, or null if no polled inquiry will do.
 	 */
@@ -213,7 +220,7 @@ export class StatusPoller {
 			(probe) =>
 				!this.#unsupported.has(probe.id) &&
 				!this.#unanswered.has(probe.id) &&
-				(!standby || StandbyInquiries.includes(probe.id)) &&
+				(!standby || this.#settings.camera.standby.includes(probe.id)) &&
 				answerLength(probe) !== answerLength(polled),
 		)
 		return (probes.find(({ id }) => this.#answered.has(id)) ?? probes.at(0))?.inquiry ?? null
@@ -223,7 +230,8 @@ export class StatusPoller {
 	async pollOnce(): Promise<void> {
 		if (!this.#target.canPoll()) return
 
-		const ctx = { zoomMax: this.#settings.zoomMax }
+		const { camera, zoomMax } = this.#settings
+		const ctx = { zoomMax }
 		const refused: PolledInquiry[] = []
 		const ignored: PolledInquiry[] = []
 		let unanswered: PolledInquiry | null = null
@@ -239,7 +247,7 @@ export class StatusPoller {
 		]
 		for (const polled of inquiries) {
 			if (this.#unsupported.has(polled.id)) continue
-			if (standby && !StandbyInquiries.includes(polled.id)) continue
+			if (standby && !camera.standby.includes(polled.id)) continue
 
 			const probe = this.#probeFor(polled, standby || this.#lastValues.get('power') === 'standby')
 			const result = await this.#target.inquire(polled.inquiry, probe)

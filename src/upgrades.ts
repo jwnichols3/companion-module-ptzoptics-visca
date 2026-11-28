@@ -6,7 +6,7 @@ import type {
 } from '@companion-module/base'
 import { tryUpdateCustomCommandsWithCommandParamOptions } from './actions/custom-command.js'
 import { tryUpdatePresetAndSpeedEncodingsInActions, tryUpdateRecallSetPresetActions } from './actions/presets.js'
-import { type RawConfig, tryUpdateConfigWithDebugLogging } from './config.js'
+import { type RawConfig, tryUpdateConfigWithCameraModel, tryUpdateConfigWithDebugLogging } from './config.js'
 
 function ActionUpdater(
 	tryUpdate: (action: CompanionMigrationAction) => boolean,
@@ -35,4 +35,5 @@ export const UpgradeScripts = [
 	ConfigUpdater(tryUpdateConfigWithDebugLogging),
 	ActionUpdater(tryUpdateRecallSetPresetActions),
 	ActionUpdater(tryUpdatePresetAndSpeedEncodingsInActions),
+	ConfigUpdater(tryUpdateConfigWithCameraModel),
 ] satisfies CompanionStaticUpgradeScript<RawConfig>[]

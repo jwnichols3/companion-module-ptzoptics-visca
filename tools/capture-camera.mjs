@@ -13,7 +13,8 @@
 // Each is refused unless `--allow-power` is given:
 //
 //  - `--state waking` sends Power On to a camera in standby, and records its
-//    answers until they settle.
+//    answers until they settle: until two passes in a row are the same,
+//    with the same inquiries, if any, left unanswered in both.
 //  - `--power-off` sends Power Off to the camera, whatever state it's in,
 //    prints what the camera replies, and exits.  It records nothing and writes
 //    no capture: it's there to put a camera in standby before a `standby` or
@@ -249,8 +250,10 @@ const capture = {
 
 if (opts.state === 'waking') {
 	// A waking camera may ignore inquiries, refuse them, or drop the
-	// connection.  Record what it does, pass by pass, until every inquiry is
-	// answered the same way twice in a row.
+	// connection.  Record what it does, pass by pass, until two passes in a
+	// row are the same: every inquiry answered the same way, or left
+	// unanswered, in both.  A camera may ignore some inquiries however long
+	// it's been on, so a pass needn't have every inquiry answered.
 	const stray = []
 	const start = performance.now()
 	const at = () => Math.round(performance.now() - start)
@@ -303,13 +306,13 @@ if (opts.state === 'waking') {
 		atMs = at()
 		const exchanges = await pass(camera, stray, ReplyTimeoutMs)
 		capture.timeline.push({ atMs, exchanges })
-		const allAnswered =
-			exchanges.length === Inquiries.length && exchanges.every(({ received }) => received?.startsWith('90 50'))
-		if (allAnswered && previous !== null && sameAnswers(previous, exchanges)) {
+		// A pass cut short by the connection ending is no pass to compare.
+		const complete = exchanges.length === Inquiries.length
+		if (complete && previous !== null && sameAnswers(previous, exchanges)) {
 			capture.settled = true
 			break
 		}
-		previous = allAnswered ? exchanges : null
+		previous = complete ? exchanges : null
 		await new Promise((resolve) => setTimeout(resolve, WakingPassGapMs))
 	}
 	capture.commandReplies = stray
